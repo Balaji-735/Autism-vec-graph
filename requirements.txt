@@ -9,4 +9,7 @@ boto3
 fastapi
 uvicorn
 pydantic
-psutil
+neo4j>=5.0.0  # Graph database for Graph RAG
+tqdm  # Progress bars for data processing
+PyPDF2  # PDF text extraction
+psutil  # System resource monitoring for benchmarks

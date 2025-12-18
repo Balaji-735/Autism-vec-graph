@@ -1,76 +1,77 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { 
-  runBaselineBenchmark, 
-  runQuantizationBenchmark, 
-  runPruningBenchmark,
+  runVectorRAGBenchmark, 
+  runGraphRAGBenchmark,
   type BenchmarkMetrics,
   type BenchmarkResponse 
 } from "@/lib/optimization-api"
+import type { QueryMetrics } from "@/lib/api"
 import { 
-  Zap, 
-  Scissors, 
   TrendingUp, 
   TrendingDown, 
   Loader2, 
   Play,
   BarChart3,
   Gauge,
+  Database,
+  Network,
   Cpu,
   HardDrive,
   Timer
 } from "lucide-react"
 
 interface ComparisonData {
-  baseline?: BenchmarkMetrics
-  quantization?: BenchmarkMetrics
-  pruning?: BenchmarkMetrics
-  quantizationImprovements?: Record<string, number>
-  pruningImprovements?: Record<string, number>
+  vectorRAG?: BenchmarkMetrics
+  graphRAG?: BenchmarkMetrics
+  improvements?: Record<string, number>
 }
 
-export function OptimizationDashboard({ currentQuestion }: { currentQuestion: string | null }) {
+interface OptimizationDashboardProps {
+  currentQuestion?: string | null
+  avgVectorMetrics?: QueryMetrics | null
+  avgGraphMetrics?: QueryMetrics | null
+  totalQueries?: number
+}
+
+export function OptimizationDashboard({ 
+  currentQuestion, 
+  avgVectorMetrics, 
+  avgGraphMetrics,
+  totalQueries = 0 
+}: OptimizationDashboardProps) {
   const [loading, setLoading] = useState<string | null>(null)
   const [comparisonData, setComparisonData] = useState<ComparisonData>({})
-  const [quantizationLevel, setQuantizationLevel] = useState("q4_0")
-  const [pruningRatio, setPruningRatio] = useState(0.3)
+  
+  // Use average metrics if available, otherwise use comparison data
+  const vectorMetrics = avgVectorMetrics || comparisonData.vectorRAG
+  const graphMetrics = avgGraphMetrics || comparisonData.graphRAG
 
-  const runBenchmark = async (type: 'baseline' | 'quantization' | 'pruning') => {
-    if (!currentQuestion || !currentQuestion.trim()) {
-      alert("Ask a question in the chatbot first, then run the benchmark on that question.")
-      return
-    }
-
+  const runBenchmark = async (type: 'vector' | 'graph') => {
     setLoading(type)
     try {
+      const question = currentQuestion || "What is autism?"
+      const request = { question }
+      
       let result: BenchmarkResponse
       
-      if (type === 'baseline') {
-        result = await runBaselineBenchmark(currentQuestion)
-        setComparisonData(prev => ({ ...prev, baseline: result.metrics }))
-      } else if (type === 'quantization') {
-        result = await runQuantizationBenchmark(quantizationLevel, currentQuestion)
-        setComparisonData(prev => ({
-          ...prev,
-          quantization: result.metrics,
-          baseline: result.baseline_metrics || prev.baseline,
-          quantizationImprovements: result.improvements
-        }))
+      if (type === 'vector') {
+        result = await runVectorRAGBenchmark(request)
+        setComparisonData(prev => ({ ...prev, vectorRAG: result.metrics }))
       } else {
-        result = await runPruningBenchmark(pruningRatio, currentQuestion)
+        result = await runGraphRAGBenchmark(request)
         setComparisonData(prev => ({
           ...prev,
-          pruning: result.metrics,
-          baseline: result.baseline_metrics || prev.baseline,
-          pruningImprovements: result.improvements
+          graphRAG: result.metrics,
+          improvements: result.improvements
         }))
       }
     } catch (error) {
-      console.error(`Error running ${type} benchmark:`, error)
-      alert(`Failed to run ${type} benchmark: ${error instanceof Error ? error.message : 'Unknown error'}`)
+      console.error(`Error running ${type} RAG benchmark:`, error)
+      alert(`Failed to run ${type} RAG benchmark: ${error instanceof Error ? error.message : 'Unknown error'}`)
     } finally {
       setLoading(null)
     }
@@ -116,65 +117,84 @@ export function OptimizationDashboard({ currentQuestion }: { currentQuestion: st
   }
 
   const ComparisonTable = ({ 
-    technique, 
     metrics, 
     improvements 
   }: { 
-    technique: string
-    metrics?: BenchmarkMetrics
+    metrics?: QueryMetrics | BenchmarkMetrics
     improvements?: Record<string, number>
   }) => {
-    if (!metrics || !comparisonData.baseline) return null
+    if (!metrics || !vectorMetrics) return null
 
-    const baseline = comparisonData.baseline
     const getImprovement = (key: string) => improvements?.[key] || 0
+    const calcImprovement = (key: keyof QueryMetrics) => {
+      const vectorVal = vectorMetrics?.[key] as number | undefined
+      const graphVal = metrics?.[key] as number | undefined
+      if (!vectorVal || !graphVal || vectorVal === 0) return undefined
+      return ((vectorVal - graphVal) / vectorVal) * 100
+    }
 
     return (
       <div className="space-y-2">
-        <h4 className="text-sm font-semibold mb-3 capitalize">{technique} vs Baseline</h4>
+        <h4 className="text-sm font-semibold mb-3">Graph RAG vs Vector RAG</h4>
         <div className="grid grid-cols-2 gap-2">
           <MetricCard
             title="Response Time"
             value={metrics.response_time}
             unit="s"
-            improvement={getImprovement('response_time')}
+            improvement={calcImprovement('response_time')}
             lowerIsBetter={true}
           />
           <MetricCard
             title="Memory Usage"
             value={metrics.memory_usage_mb}
             unit="MB"
-            improvement={getImprovement('memory')}
+            improvement={calcImprovement('memory_usage_mb')}
             lowerIsBetter={true}
           />
           <MetricCard
             title="CPU Usage"
             value={metrics.cpu_usage_percent}
             unit="%"
-            improvement={getImprovement('cpu')}
+            improvement={calcImprovement('cpu_usage_percent')}
             lowerIsBetter={true}
           />
           <MetricCard
             title="Throughput"
             value={metrics.tokens_per_second}
             unit="tok/s"
-            improvement={getImprovement('throughput')}
+            improvement={calcImprovement('tokens_per_second')}
             lowerIsBetter={false}
           />
           <MetricCard
-            title="Model Size"
-            value={metrics.model_size_mb}
-            unit="MB"
-            improvement={getImprovement('model_size')}
-            lowerIsBetter={true}
+            title="Sources"
+            value={metrics.sources_count}
+            unit=""
+            improvement={calcImprovement('sources_count')}
+            lowerIsBetter={false}
           />
           <MetricCard
-            title="Latency (P50)"
-            value={metrics.latency_p50}
-            unit="ms"
-            improvement={undefined}
-            lowerIsBetter={true}
+            title="Diversity"
+            value={metrics.source_diversity}
+            unit="docs"
+            improvement={calcImprovement('source_diversity')}
+            lowerIsBetter={false}
           />
+          <MetricCard
+            title="Answer Length"
+            value={metrics.answer_length}
+            unit="chars"
+            improvement={calcImprovement('answer_length')}
+            lowerIsBetter={false}
+          />
+          {metrics.entities_found !== undefined && (
+            <MetricCard
+              title="Entities Found"
+              value={metrics.entities_found}
+              unit=""
+              improvement={undefined}
+              lowerIsBetter={false}
+            />
+          )}
         </div>
       </div>
     )
@@ -186,30 +206,43 @@ export function OptimizationDashboard({ currentQuestion }: { currentQuestion: st
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <BarChart3 className="h-5 w-5" />
-            Optimization Dashboard
+            RAG Architecture Comparison
           </CardTitle>
           <CardDescription>
-            Benchmark and compare model optimization techniques on the current chat question
+            {totalQueries > 0 ? (
+              <>
+                Average metrics across {totalQueries} query{totalQueries !== 1 ? 'ies' : 'y'}
+              </>
+            ) : (
+              <>
+                Compare vector-based RAG vs graph-based RAG performance
+                {currentQuestion && (
+                  <span className="block mt-1 text-xs">
+                    Benchmarking on: "{currentQuestion}"
+                  </span>
+                )}
+              </>
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {/* Baseline Benchmark */}
+          {/* Vector RAG Benchmark */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold flex items-center gap-2">
-                  <Gauge className="h-4 w-4" />
-                  Baseline Benchmark
+                  <Database className="h-4 w-4 text-blue-500" />
+                  Vector RAG (Baseline)
                 </h3>
-                <p className="text-xs text-muted-foreground">Measure baseline performance</p>
+                <p className="text-xs text-muted-foreground">ChromaDB vector similarity search</p>
               </div>
               <Button
                 size="sm"
-                onClick={() => runBenchmark('baseline')}
+                onClick={() => runBenchmark('vector')}
                 disabled={loading !== null}
                 variant="outline"
               >
-                {loading === 'baseline' ? (
+                {loading === 'vector' ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
                   <>
@@ -219,122 +252,77 @@ export function OptimizationDashboard({ currentQuestion }: { currentQuestion: st
                 )}
               </Button>
             </div>
-            {comparisonData.baseline && (
+            {vectorMetrics && (
               <div className="grid grid-cols-2 gap-2 mt-2">
                 <MetricCard
                   title="Response Time"
-                  value={comparisonData.baseline.response_time}
+                  value={vectorMetrics.response_time}
                   unit="s"
                 />
                 <MetricCard
                   title="Memory"
-                  value={comparisonData.baseline.memory_usage_mb}
+                  value={vectorMetrics.memory_usage_mb}
                   unit="MB"
                 />
                 <MetricCard
                   title="CPU"
-                  value={comparisonData.baseline.cpu_usage_percent}
+                  value={vectorMetrics.cpu_usage_percent}
                   unit="%"
                 />
                 <MetricCard
                   title="Throughput"
-                  value={comparisonData.baseline.tokens_per_second}
+                  value={vectorMetrics.tokens_per_second}
                   unit="tok/s"
+                />
+                <MetricCard
+                  title="Sources"
+                  value={vectorMetrics.sources_count}
+                  unit=""
+                />
+                <MetricCard
+                  title="Diversity"
+                  value={vectorMetrics.source_diversity}
+                  unit="docs"
+                />
+                <MetricCard
+                  title="Answer Length"
+                  value={vectorMetrics.answer_length}
+                  unit="chars"
                 />
               </div>
             )}
           </div>
 
           <div className="border-t pt-4 space-y-4">
-            {/* Quantization */}
+            {/* Graph RAG */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-semibold flex items-center gap-2">
-                    <Zap className="h-4 w-4 text-yellow-500" />
-                    Quantization
+                    <Network className="h-4 w-4 text-purple-500" />
+                    Graph RAG (Optimized)
                   </h3>
-                  <p className="text-xs text-muted-foreground">Reduce model precision</p>
+                  <p className="text-xs text-muted-foreground">Neo4j + ChromaDB hybrid retrieval</p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <select
-                    value={quantizationLevel}
-                    onChange={(e) => setQuantizationLevel(e.target.value)}
-                    className="text-xs border rounded px-2 py-1"
-                    disabled={loading !== null}
-                    title="Q4_0: llama3.2:1b (1.3GB), Q5_0: llama3.2:3b (2GB), Q8_0: gemma:2b (1.7GB)"
-                  >
-                    <option value="q4_0">Q4_0 (llama3.2:1b)</option>
-                    <option value="q5_0">Q5_0 (llama3.2:3b)</option>
-                    <option value="q8_0">Q8_0 (gemma:2b)</option>
-                  </select>
-                  <Button
-                    size="sm"
-                    onClick={() => runBenchmark('quantization')}
-                    disabled={loading !== null || !comparisonData.baseline}
-                    variant="outline"
-                  >
-                    {loading === 'quantization' ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <>
-                        <Play className="h-4 w-4 mr-1" />
-                        Run
-                      </>
-                    )}
-                  </Button>
-                </div>
+                <Button
+                  size="sm"
+                  onClick={() => runBenchmark('graph')}
+                  disabled={loading !== null || !comparisonData.vectorRAG}
+                  variant="outline"
+                >
+                  {loading === 'graph' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <>
+                      <Play className="h-4 w-4 mr-1" />
+                      Run
+                    </>
+                  )}
+                </Button>
               </div>
               <ComparisonTable
-                technique="quantization"
-                metrics={comparisonData.quantization}
-                improvements={comparisonData.quantizationImprovements}
-              />
-            </div>
-
-            {/* Pruning */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-semibold flex items-center gap-2">
-                    <Scissors className="h-4 w-4 text-blue-500" />
-                    Pruning
-                  </h3>
-                  <p className="text-xs text-muted-foreground">Remove less important weights</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="range"
-                    min="0.1"
-                    max="0.5"
-                    step="0.1"
-                    value={pruningRatio}
-                    onChange={(e) => setPruningRatio(parseFloat(e.target.value))}
-                    className="w-20"
-                    disabled={loading !== null}
-                  />
-                  <span className="text-xs w-10">{Math.round(pruningRatio * 100)}%</span>
-                  <Button
-                    size="sm"
-                    onClick={() => runBenchmark('pruning')}
-                    disabled={loading !== null || !comparisonData.baseline}
-                    variant="outline"
-                  >
-                    {loading === 'pruning' ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <>
-                        <Play className="h-4 w-4 mr-1" />
-                        Run
-                      </>
-                    )}
-                  </Button>
-                </div>
-              </div>
-              <ComparisonTable
-                technique="pruning"
-                metrics={comparisonData.pruning}
-                improvements={comparisonData.pruningImprovements}
+                metrics={graphMetrics}
+                improvements={comparisonData.improvements}
               />
             </div>
           </div>
@@ -343,7 +331,4 @@ export function OptimizationDashboard({ currentQuestion }: { currentQuestion: st
     </div>
   )
 }
-
-
-
 

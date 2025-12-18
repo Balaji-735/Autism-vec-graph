@@ -118,3 +118,4 @@ All models are **free**, **local**, and **pre-trained** - no optimization needed
 - **All models are free**: No API costs, no subscriptions, everything runs locally
 - **Ollama is the best choice**: Simple, free, and has the models you need
 
+

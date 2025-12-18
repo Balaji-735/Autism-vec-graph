@@ -6,13 +6,19 @@ from langchain_chroma import Chroma
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_ollama import OllamaLLM
 from get_embedding_function import get_embedding_function
-from optimization import ModelOptimizer, OptimizationResult, BenchmarkMetrics
-from typing import Optional, List, Dict
-from dataclasses import asdict
+from typing import Optional, List
 import os
 import time
 from urllib.parse import quote
-import json
+
+# Graph RAG imports
+try:
+    from graph_rag.graph_query import query_rag_graph
+    from graph_rag.neo4j_client import get_neo4j_client
+    GRAPH_RAG_AVAILABLE = True
+except ImportError:
+    GRAPH_RAG_AVAILABLE = False
+    print("⚠️ Graph RAG module not available. Install neo4j package to enable.")
 
 app = FastAPI(title="Autism Chatbot API", version="1.0.0")
 
@@ -29,13 +35,8 @@ app.add_middleware(
 CHROMA_PATH = "chroma"
 DATA_PATH = "data"
 
-# Base and optimized model names (can be overridden via environment variables)
-BASE_MODEL_NAME = os.getenv("BASE_MODEL_NAME", "mistral")
-# Template for quantized models - Now using actual pre-quantized Mistral models!
-# mistral:7b-instruct-q4_0 is a real quantized model (4.1GB vs 4.4GB baseline)
-QUANT_MODEL_TEMPLATE = os.getenv("QUANT_MODEL_TEMPLATE", "mistral:7b-instruct-q4_0")
-# Name of a pruned / smaller model - using llama3.2:1b-instruct-q4_0 (770MB) as a smaller alternative
-PRUNED_MODEL_NAME = os.getenv("PRUNED_MODEL_NAME", "llama3.2:1b-instruct-q4_0")  # 770MB vs 4.4GB baseline
+# Model name (can be overridden via environment variable)
+MODEL_NAME = os.getenv("MODEL_NAME", "mistral")
 
 PROMPT_TEMPLATE = """
 Answer the question based only on the following context:
@@ -50,11 +51,7 @@ Answer the question based on the above context: {question}
 # Initialize DB and model (singleton / cached pattern)
 _embedding_function = None
 _db = None
-# Cache multiple models by name so we can benchmark different variants
-_models: Dict[str, OllamaLLM] = {}
-_model_name = BASE_MODEL_NAME
-_optimizer = ModelOptimizer()
-_baseline_metrics: Optional[BenchmarkMetrics] = None
+_model: Optional[OllamaLLM] = None
 
 
 def get_db():
@@ -65,22 +62,12 @@ def get_db():
     return _db
 
 
-def get_model(model_name: Optional[str] = None):
-    """
-    Get (and cache) an Ollama model by name.
-    This allows us to benchmark different model variants (baseline, quantized, pruned).
-    """
-    global _models, _model_name
-    model_to_use = model_name or _model_name
-    if model_to_use not in _models:
-        _models[model_to_use] = OllamaLLM(model=model_to_use)
-    return _models[model_to_use]
-
-
-def reset_model():
-    """Reset all cached models to force reload."""
-    global _models
-    _models = {}
+def get_model():
+    """Get (and cache) the Ollama model."""
+    global _model
+    if _model is None:
+        _model = OllamaLLM(model=MODEL_NAME)
+    return _model
 
 
 class QueryRequest(BaseModel):
@@ -90,17 +77,31 @@ class QueryRequest(BaseModel):
 class QueryResponse(BaseModel):
     answer: str
     sources: list[dict] = []
+    metrics: Optional[dict] = None  # Performance metrics for this query
+
+
+class BenchmarkRequest(BaseModel):
+    question: Optional[str] = None
+    test_queries: Optional[List[str]] = None
 
 
 def query_rag(query_text: str, db, model, return_metrics: bool = False):
     """Query the RAG system and return response with sources."""
+    import time
+    import psutil
+    
     start_time = time.time()
+    process = psutil.Process()
+    memory_before = process.memory_info().rss / 1024 / 1024
+    cpu_before = process.cpu_percent(interval=0.1)
     
     # Search the DB.
     results = db.similarity_search_with_score(query_text, k=5)
 
     # Extract sources
     sources = []
+    unique_docs = set()
+    total_score = 0
     for doc, score in results:
         source_path = doc.metadata.get("source", "")
         # Create URL for PDF file
@@ -111,6 +112,7 @@ def query_rag(query_text: str, db, model, return_metrics: bool = False):
             # URL encode the path for safety
             pdf_url = f"/api/pdf?file={quote(source_path)}"
             filename = os.path.basename(source_path)
+            unique_docs.add(filename)
         
         source_info = {
             "content": doc.page_content[:200] + "..." if len(doc.page_content) > 200 else doc.page_content,
@@ -120,6 +122,7 @@ def query_rag(query_text: str, db, model, return_metrics: bool = False):
             "filename": filename
         }
         sources.append(source_info)
+        total_score += float(score)
 
     context_text = "\n\n---\n\n".join([doc.page_content for doc, _score in results])
     prompt_template = ChatPromptTemplate.from_template(PROMPT_TEMPLATE)
@@ -127,12 +130,29 @@ def query_rag(query_text: str, db, model, return_metrics: bool = False):
 
     response_text = model.invoke(prompt)
     
-    query_time = time.time() - start_time
+    response_time = time.time() - start_time
+    memory_after = process.memory_info().rss / 1024 / 1024
+    cpu_after = process.cpu_percent(interval=0.1)
     
+    # Calculate metrics
+    metrics = None
     if return_metrics:
-        return response_text, sources, {"response_time": query_time}
+        estimated_tokens = len(response_text) / 4
+        tokens_per_second = estimated_tokens / response_time if response_time > 0 else 0
+        avg_score = total_score / len(sources) if sources else 0
+        
+        metrics = {
+            "response_time": response_time,
+            "memory_usage_mb": memory_after - memory_before,
+            "cpu_usage_percent": (cpu_before + cpu_after) / 2,
+            "tokens_per_second": tokens_per_second,
+            "sources_count": len(sources),
+            "source_diversity": len(unique_docs),
+            "average_relevance_score": avg_score,
+            "answer_length": len(response_text),
+        }
     
-    return response_text, sources
+    return response_text, sources, metrics
 
 
 @app.get("/")
@@ -207,22 +227,6 @@ async def serve_pdf(file: str):
     )
 
 
-class BenchmarkRequest(BaseModel):
-    # Optional free-form list of test queries (kept for backwards compatibility)
-    test_queries: List[str] = ["What is autism?", "What are the symptoms of autism?", "How is autism diagnosed?"]
-    technique: Optional[str] = None  # "quantization", "pruning", or None for baseline
-    # New: single question to benchmark on (e.g., current chat question)
-    question: Optional[str] = None
-
-
-class OptimizationRequest(BaseModel):
-    technique: str  # "quantization" or "pruning"
-    quantization_level: Optional[str] = "q4_0"  # For quantization
-    pruning_ratio: Optional[float] = 0.3  # For pruning
-    # Question to benchmark on (typically the current chat question)
-    question: Optional[str] = None
-
-
 @app.post("/api/query", response_model=QueryResponse)
 async def query(request: QueryRequest):
     """Query the RAG system with a question."""
@@ -232,246 +236,157 @@ async def query(request: QueryRequest):
     try:
         db = get_db()
         model = get_model()
-        answer, sources = query_rag(request.question.strip(), db, model)
-        return QueryResponse(answer=answer, sources=sources)
+        answer, sources, metrics = query_rag(request.question.strip(), db, model, return_metrics=True)
+        return QueryResponse(answer=answer, sources=sources, metrics=metrics)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error processing query: {str(e)}")
 
 
-@app.post("/api/benchmark/baseline")
-async def benchmark_baseline(request: BenchmarkRequest):
-    """Run baseline benchmark on the current question using the baseline model."""
+@app.post("/api/query/graph", response_model=QueryResponse)
+async def query_graph(request: QueryRequest):
+    """Query using Graph RAG (Neo4j + ChromaDB hybrid)."""
+    if not GRAPH_RAG_AVAILABLE:
+        raise HTTPException(
+            status_code=503,
+            detail="Graph RAG is not available. Make sure Neo4j is installed and configured."
+        )
+    
+    if not request.question or not request.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty")
+
     try:
         db = get_db()
-        model = get_model(BASE_MODEL_NAME)
+        model = get_model()
+        answer, sources, metrics = query_rag_graph(request.question.strip(), chroma_db=db, model=model, return_metrics=True)
+        return QueryResponse(answer=answer, sources=sources, metrics=metrics)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error processing Graph RAG query: {str(e)}")
 
-        # Determine the question to benchmark on
-        question = (request.question or (request.test_queries[0] if request.test_queries else "What is autism?")).strip()
+
+@app.post("/api/benchmark/vector_rag")
+async def benchmark_vector_rag(request: BenchmarkRequest):
+    """Run benchmark on Vector RAG (baseline)."""
+    try:
+        question = (request.question or 
+                   (request.test_queries[0] if request.test_queries else "What is autism?")).strip()
         if not question:
             raise HTTPException(status_code=400, detail="Question for benchmark cannot be empty")
 
-        def query_func(q: str):
-            # Always benchmark on the chosen question, not on q
-            answer, _ = query_rag(question, db, model)
-            return answer
-
-        result = _optimizer.benchmark_model(
-            model_name=BASE_MODEL_NAME,
-            query_func=query_func,
-            test_queries=[question],
-            technique="baseline",
-        )
-
-        global _baseline_metrics
-        _baseline_metrics = result.metrics
-
+        db = get_db()
+        model = get_model()
+        
+        # Measure performance
+        start_time = time.time()
+        answer, sources = query_rag(question, db, model)
+        response_time = time.time() - start_time
+        
+        # Calculate metrics
+        import psutil
+        process = psutil.Process()
+        memory_mb = process.memory_info().rss / 1024 / 1024
+        cpu_percent = process.cpu_percent(interval=0.1)
+        
+        # Estimate tokens (rough: ~4 chars per token)
+        estimated_tokens = len(answer) / 4
+        tokens_per_second = estimated_tokens / response_time if response_time > 0 else 0
+        
         return {
-            "technique": "baseline",
-            "model_name": BASE_MODEL_NAME,
+            "technique": "vector_rag",
+            "model_name": MODEL_NAME,
             "metrics": {
-                "response_time": result.metrics.response_time,
-                "memory_usage_mb": result.metrics.memory_usage_mb,
-                "cpu_usage_percent": result.metrics.cpu_usage_percent,
-                "tokens_per_second": result.metrics.tokens_per_second,
-                "model_size_mb": result.metrics.model_size_mb,
-                "latency_p50": result.metrics.latency_p50,
-                "latency_p95": result.metrics.latency_p95,
-                "latency_p99": result.metrics.latency_p99,
+                "response_time": response_time,
+                "memory_usage_mb": memory_mb,
+                "cpu_usage_percent": cpu_percent,
+                "tokens_per_second": tokens_per_second,
+                "model_size_mb": None,  # Would need to query Ollama
+                "latency_p50": response_time * 1000,  # Convert to ms
+                "latency_p95": None,
+                "latency_p99": None,
             },
+            "answer": answer,
+            "sources_count": len(sources)
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error running baseline benchmark: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error running vector RAG benchmark: {str(e)}")
 
 
-@app.post("/api/benchmark/quantization")
-async def benchmark_quantization(request: OptimizationRequest):
-    """Run quantization benchmark using a real quantized model."""
-    if request.technique != "quantization":
-        raise HTTPException(status_code=400, detail="Technique must be 'quantization'")
+@app.post("/api/benchmark/graph_rag")
+async def benchmark_graph_rag(request: BenchmarkRequest):
+    """Run benchmark on Graph RAG (optimized)."""
+    if not GRAPH_RAG_AVAILABLE:
+        raise HTTPException(
+            status_code=503,
+            detail="Graph RAG is not available. Make sure Neo4j is installed and configured."
+        )
     
     try:
-        # Determine question
-        question = (request.question or "What is autism?").strip()
+        question = (request.question or 
+                   (request.test_queries[0] if request.test_queries else "What is autism?")).strip()
         if not question:
             raise HTTPException(status_code=400, detail="Question for benchmark cannot be empty")
 
         db = get_db()
-        quantization_level = request.quantization_level or "q4_0"
+        model = get_model()
         
-        # Map quantization levels to actual pre-quantized models available in Ollama
-        quant_model_map = {
-            "q4_0": "mistral:7b-instruct-q4_0",   # 4.1GB - Real quantized Mistral model
-            "q5_0": "llama3.2:3b",   # 2.0GB - Alternative smaller model
-            "q8_0": "llama3.2:1b-instruct-q4_0"   # 770MB - Very small quantized model
-        }
+        # Measure performance
+        start_time = time.time()
+        answer, sources = query_rag_graph(question, chroma_db=db, model=model)
+        response_time = time.time() - start_time
         
-        # Get quantized model name from map, fallback to template if custom
-        quant_model_name = quant_model_map.get(quantization_level)
-        if not quant_model_name:
-            # Try template format as fallback (for custom quantization levels)
-            try:
-                quant_model_name = QUANT_MODEL_TEMPLATE.format(level=quantization_level)
-            except (KeyError, ValueError):
-                # If template doesn't support {level}, use the default quantized model
-                quant_model_name = QUANT_MODEL_TEMPLATE if "{level}" not in QUANT_MODEL_TEMPLATE else "mistral:7b-instruct-q4_0"
-
-        # Baseline: real benchmark on base model
-        base_model = get_model(BASE_MODEL_NAME)
-
-        def baseline_query(q: str):
-            answer, _ = query_rag(question, db, base_model)
-            return answer
-
-        baseline_result = _optimizer.benchmark_model(
-            model_name=BASE_MODEL_NAME,
-            query_func=baseline_query,
-            test_queries=[question],
-            technique="baseline",
-        )
-        baseline_metrics = baseline_result.metrics
-
-        # Quantized model: real benchmark on quantized model
-        quant_model = get_model(quant_model_name)
-
-        def quant_query(q: str):
-            answer, _ = query_rag(question, db, quant_model)
-            return answer
-
-        quant_result = _optimizer.benchmark_model(
-            model_name=quant_model_name,
-            query_func=quant_query,
-            test_queries=[question],
-            technique="quantization",
-        )
-        quant_metrics = quant_result.metrics
-
-        improvements = _optimizer.calculate_improvement(baseline_metrics, quant_metrics)
-
+        # Calculate metrics
+        import psutil
+        process = psutil.Process()
+        memory_mb = process.memory_info().rss / 1024 / 1024
+        cpu_percent = process.cpu_percent(interval=0.1)
+        
+        # Estimate tokens (rough: ~4 chars per token)
+        estimated_tokens = len(answer) / 4
+        tokens_per_second = estimated_tokens / response_time if response_time > 0 else 0
+        
+        # Get baseline metrics for comparison
+        baseline_metrics = None
+        try:
+            baseline_response = await benchmark_vector_rag(request)
+            baseline_metrics = baseline_response.get("metrics")
+        except:
+            pass
+        
+        # Calculate improvements
+        improvements = {}
+        if baseline_metrics:
+            if baseline_metrics.get("response_time") and baseline_metrics["response_time"] > 0:
+                improvements["response_time"] = ((baseline_metrics["response_time"] - response_time) / 
+                                                 baseline_metrics["response_time"]) * 100
+            if baseline_metrics.get("memory_usage_mb") and baseline_metrics["memory_usage_mb"] > 0:
+                improvements["memory"] = ((baseline_metrics["memory_usage_mb"] - memory_mb) / 
+                                         baseline_metrics["memory_usage_mb"]) * 100
+            if baseline_metrics.get("cpu_usage_percent") and baseline_metrics["cpu_usage_percent"] > 0:
+                improvements["cpu"] = ((baseline_metrics["cpu_usage_percent"] - cpu_percent) / 
+                                       baseline_metrics["cpu_usage_percent"]) * 100
+            if baseline_metrics.get("tokens_per_second") and baseline_metrics["tokens_per_second"] > 0:
+                improvements["throughput"] = ((tokens_per_second - baseline_metrics["tokens_per_second"]) / 
+                                            baseline_metrics["tokens_per_second"]) * 100
+        
         return {
-            "technique": "quantization",
-            "quantization_level": quantization_level,
-            "model_name": quant_model_name,
+            "technique": "graph_rag",
+            "model_name": MODEL_NAME,
             "metrics": {
-                "response_time": quant_metrics.response_time,
-                "memory_usage_mb": quant_metrics.memory_usage_mb,
-                "cpu_usage_percent": quant_metrics.cpu_usage_percent,
-                "tokens_per_second": quant_metrics.tokens_per_second,
-                "model_size_mb": quant_metrics.model_size_mb,
-                "latency_p50": quant_metrics.latency_p50,
-                "latency_p95": quant_metrics.latency_p95,
-                "latency_p99": quant_metrics.latency_p99,
+                "response_time": response_time,
+                "memory_usage_mb": memory_mb,
+                "cpu_usage_percent": cpu_percent,
+                "tokens_per_second": tokens_per_second,
+                "model_size_mb": None,
+                "latency_p50": response_time * 1000,
+                "latency_p95": None,
+                "latency_p99": None,
             },
-            "baseline_metrics": {
-                "response_time": baseline_metrics.response_time,
-                "memory_usage_mb": baseline_metrics.memory_usage_mb,
-                "cpu_usage_percent": baseline_metrics.cpu_usage_percent,
-                "tokens_per_second": baseline_metrics.tokens_per_second,
-                "model_size_mb": baseline_metrics.model_size_mb,
-                "latency_p50": baseline_metrics.latency_p50,
-                "latency_p95": baseline_metrics.latency_p95,
-                "latency_p99": baseline_metrics.latency_p99,
-            },
-            "improvements": improvements
+            "baseline_metrics": baseline_metrics,
+            "improvements": improvements,
+            "answer": answer,
+            "sources_count": len(sources)
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error running quantization benchmark: {str(e)}")
-
-
-@app.post("/api/benchmark/pruning")
-async def benchmark_pruning(request: OptimizationRequest):
-    """Run pruning benchmark using a real pruned / smaller model if available."""
-    if request.technique != "pruning":
-        raise HTTPException(status_code=400, detail="Technique must be 'pruning'")
-    
-    try:
-        # Determine question
-        question = (request.question or "What is autism?").strip()
-        if not question:
-            raise HTTPException(status_code=400, detail="Question for benchmark cannot be empty")
-
-        db = get_db()
-        pruning_ratio = request.pruning_ratio or 0.3
-        # Baseline benchmark on base model
-        base_model = get_model(BASE_MODEL_NAME)
-
-        def baseline_query(q: str):
-            answer, _ = query_rag(question, db, base_model)
-            return answer
-
-        baseline_result = _optimizer.benchmark_model(
-            model_name=BASE_MODEL_NAME,
-            query_func=baseline_query,
-            test_queries=[question],
-            technique="baseline",
-        )
-        baseline_metrics = baseline_result.metrics
-
-        # Determine pruned model name
-        if PRUNED_MODEL_NAME:
-            pruned_model_name = PRUNED_MODEL_NAME
-        else:
-            # Fallback: construct a name; user must ensure this model exists in Ollama
-            pruned_model_name = f"{BASE_MODEL_NAME}-pruned-{int(pruning_ratio * 100)}"
-
-        pruned_model = get_model(pruned_model_name)
-
-        def pruned_query(q: str):
-            answer, _ = query_rag(question, db, pruned_model)
-            return answer
-
-        pruned_result = _optimizer.benchmark_model(
-            model_name=pruned_model_name,
-            query_func=pruned_query,
-            test_queries=[question],
-            technique="pruning",
-        )
-        pruned_metrics = pruned_result.metrics
-
-        improvements = _optimizer.calculate_improvement(baseline_metrics, pruned_metrics)
-
-        return {
-            "technique": "pruning",
-            "pruning_ratio": pruning_ratio,
-            "model_name": pruned_result.model_name,
-            "metrics": {
-                "response_time": pruned_metrics.response_time,
-                "memory_usage_mb": pruned_metrics.memory_usage_mb,
-                "cpu_usage_percent": pruned_metrics.cpu_usage_percent,
-                "tokens_per_second": pruned_metrics.tokens_per_second,
-                "model_size_mb": pruned_metrics.model_size_mb,
-                "latency_p50": pruned_metrics.latency_p50,
-                "latency_p95": pruned_metrics.latency_p95,
-                "latency_p99": pruned_metrics.latency_p99,
-            },
-            "baseline_metrics": {
-                "response_time": baseline_metrics.response_time,
-                "memory_usage_mb": baseline_metrics.memory_usage_mb,
-                "cpu_usage_percent": baseline_metrics.cpu_usage_percent,
-                "tokens_per_second": baseline_metrics.tokens_per_second,
-                "model_size_mb": baseline_metrics.model_size_mb,
-                "latency_p50": baseline_metrics.latency_p50,
-                "latency_p95": baseline_metrics.latency_p95,
-                "latency_p99": baseline_metrics.latency_p99,
-            },
-            "improvements": improvements
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error running pruning benchmark: {str(e)}")
-
-
-@app.get("/api/benchmark/history")
-async def get_benchmark_history():
-    """Get benchmark history."""
-    return {
-        "baseline": {
-            "response_time": _baseline_metrics.response_time if _baseline_metrics else None,
-            "memory_usage_mb": _baseline_metrics.memory_usage_mb if _baseline_metrics else None,
-            "cpu_usage_percent": _baseline_metrics.cpu_usage_percent if _baseline_metrics else None,
-            "tokens_per_second": _baseline_metrics.tokens_per_second if _baseline_metrics else None,
-            "model_size_mb": _baseline_metrics.model_size_mb if _baseline_metrics else None,
-        } if _baseline_metrics else None,
-        "history": [asdict(result) for result in _optimizer.benchmark_history]
-    }
+        raise HTTPException(status_code=500, detail=f"Error running Graph RAG benchmark: {str(e)}")
 
 
 if __name__ == "__main__":
