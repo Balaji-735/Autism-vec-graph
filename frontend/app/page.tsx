@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Textarea } from "@/components/ui/textarea"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { queryRAG, queryGraphRAG, type QueryResponse, type QueryMetrics, type Source, getPdfUrl } from "@/lib/api"
-import { Send, Loader2, Bot, User, FileText, ExternalLink, Database, Network, BarChart3 } from "lucide-react"
+import { Send, Loader2, Bot, User, FileText, ExternalLink, Database, Network, BarChart3, ChevronLeft, ChevronRight } from "lucide-react"
 import { HealthIndicator } from "@/components/health-indicator"
 import { OptimizationDashboard } from "@/components/optimization-dashboard"
 
@@ -30,6 +30,7 @@ export default function Home() {
   const [isLoadingGraph, setIsLoadingGraph] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [activeView, setActiveView] = useState<ActiveView>("comparison")
+  const [showGraphRAG, setShowGraphRAG] = useState(true) // Toggle for Graph RAG visibility
   const [allMetrics, setAllMetrics] = useState<{ vector: QueryMetrics[], graph: QueryMetrics[] }>({ vector: [], graph: [] })
   const vectorEndRef = useRef<HTMLDivElement>(null)
   const graphEndRef = useRef<HTMLDivElement>(null)
@@ -69,14 +70,23 @@ export default function Home() {
     setIsLoadingVector(true)
     setIsLoadingGraph(true)
 
+    // Track client-side timing for total latency
+    const vectorStartTime = performance.now()
+    const graphStartTime = performance.now()
+
     const vectorPromise = queryRAG(question).then((response: QueryResponse) => {
+      const vectorTotalTime = (performance.now() - vectorStartTime) / 1000 // Convert to seconds
       console.log("Vector RAG Response:", response) // Debug log
+      console.log(`Vector RAG - Server time: ${response.metrics?.response_time?.toFixed(2)}s, Total time: ${vectorTotalTime.toFixed(2)}s`)
       const assistantMessage: Message = {
         id: (Date.now() + 2).toString(),
         role: "assistant",
         content: response.answer,
         sources: response.sources,
-        metrics: response.metrics,
+        metrics: {
+          ...response.metrics,
+          total_time: vectorTotalTime, // Add client-side total time
+        },
         timestamp: new Date(),
         ragType: "vector",
       }
@@ -85,7 +95,7 @@ export default function Home() {
       if (response.metrics) {
         setAllMetrics((prev) => ({
           ...prev,
-          vector: [...prev.vector, response.metrics!],
+          vector: [...prev.vector, { ...response.metrics!, total_time: vectorTotalTime }],
         }))
       }
       setIsLoadingVector(false)
@@ -97,13 +107,18 @@ export default function Home() {
     })
 
     const graphPromise = queryGraphRAG(question).then((response: QueryResponse) => {
+      const graphTotalTime = (performance.now() - graphStartTime) / 1000 // Convert to seconds
       console.log("Graph RAG Response:", response) // Debug log
+      console.log(`Graph RAG - Server time: ${response.metrics?.response_time?.toFixed(2)}s, Total time: ${graphTotalTime.toFixed(2)}s`)
       const assistantMessage: Message = {
         id: (Date.now() + 3).toString(),
         role: "assistant",
         content: response.answer,
         sources: response.sources,
-        metrics: response.metrics,
+        metrics: {
+          ...response.metrics,
+          total_time: graphTotalTime, // Add client-side total time
+        },
         timestamp: new Date(),
         ragType: "graph",
       }
@@ -112,7 +127,7 @@ export default function Home() {
       if (response.metrics) {
         setAllMetrics((prev) => ({
           ...prev,
-          graph: [...prev.graph, response.metrics!],
+          graph: [...prev.graph, { ...response.metrics!, total_time: graphTotalTime }],
         }))
       }
       setIsLoadingGraph(false)
@@ -204,9 +219,15 @@ export default function Home() {
             </p>
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div className="flex justify-between items-center p-1.5 rounded bg-muted/50">
-                <span className="text-muted-foreground">Response Time:</span>
+                <span className="text-muted-foreground">Server Time:</span>
                 <span className="font-medium">{(message.metrics.response_time || 0).toFixed(2)}s</span>
               </div>
+              {message.metrics.total_time !== undefined && (
+                <div className="flex justify-between items-center p-1.5 rounded bg-blue-50 dark:bg-blue-950/20">
+                  <span className="text-muted-foreground">Total Time:</span>
+                  <span className="font-medium text-blue-600 dark:text-blue-400">{(message.metrics.total_time || 0).toFixed(2)}s</span>
+                </div>
+              )}
               <div className="flex justify-between items-center p-1.5 rounded bg-muted/50">
                 <span className="text-muted-foreground">Sources:</span>
                 <span className="font-medium">{message.metrics.sources_count || 0}</span>
@@ -382,9 +403,23 @@ export default function Home() {
               </CardContent>
             </Card>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 h-[calc(100vh-16rem)]">
+            <div className={`grid gap-4 h-[calc(100vh-16rem)] ${showGraphRAG ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}>
               {/* Vector RAG Side */}
-              <Card className="h-full flex flex-col">
+              <Card className="h-full flex flex-col relative">
+                {/* Toggle Button */}
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="absolute -right-3 top-1/2 -translate-y-1/2 z-10 h-8 w-8 rounded-full shadow-lg bg-background border-2 hover:bg-primary hover:text-primary-foreground transition-all"
+                  onClick={() => setShowGraphRAG(!showGraphRAG)}
+                  title={showGraphRAG ? "Hide Graph RAG" : "Show Graph RAG"}
+                >
+                  {showGraphRAG ? (
+                    <ChevronRight className="h-4 w-4" />
+                  ) : (
+                    <ChevronLeft className="h-4 w-4" />
+                  )}
+                </Button>
                 <CardHeader className="border-b">
                   <CardTitle className="flex items-center gap-2">
                     <Database className="h-5 w-5 text-blue-500" />
@@ -422,6 +457,7 @@ export default function Home() {
               </Card>
 
               {/* Graph RAG Side */}
+              {showGraphRAG && (
               <Card className="h-full flex flex-col">
                 <CardHeader className="border-b">
                   <CardTitle className="flex items-center gap-2">
@@ -458,6 +494,7 @@ export default function Home() {
                   </ScrollArea>
                 </CardContent>
               </Card>
+              )}
             </div>
           </>
         )}

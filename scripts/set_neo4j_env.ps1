@@ -15,3 +15,12 @@ Write-Host "  python scripts/setup_graph_rag.py --check"
 Write-Host "  python scripts/setup_graph_rag.py --from-pdfs"
 Write-Host "  python api_server.py"
 
+
+
+
+
+
+
+
+
+

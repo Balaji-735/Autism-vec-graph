@@ -1,0 +1,183 @@
+[
+  {
+    "query_id": "r001",
+    "query_text": "What is autism spectrum disorder?",
+    "relevant_doc_ids": [],
+    "category": "definition"
+  },
+  {
+    "query_id": "r002",
+    "query_text": "What are the diagnostic criteria for autism according to DSM-5?",
+    "relevant_doc_ids": [],
+    "category": "diagnosis"
+  },
+  {
+    "query_id": "r003",
+    "query_text": "What are the early signs of autism in children?",
+    "relevant_doc_ids": [],
+    "category": "early_detection"
+  },
+  {
+    "query_id": "r004",
+    "query_text": "What is applied behavior analysis therapy?",
+    "relevant_doc_ids": [],
+    "category": "treatment"
+  },
+  {
+    "query_id": "r005",
+    "query_text": "What are the symptoms of autism spectrum disorder?",
+    "relevant_doc_ids": [],
+    "category": "symptoms"
+  },
+  {
+    "query_id": "r006",
+    "query_text": "How is autism diagnosed?",
+    "relevant_doc_ids": [],
+    "category": "diagnosis"
+  },
+  {
+    "query_id": "r007",
+    "query_text": "What is the difference between autism and ADHD?",
+    "relevant_doc_ids": [],
+    "category": "differential_diagnosis"
+  },
+  {
+    "query_id": "r008",
+    "query_text": "What treatments are available for autism?",
+    "relevant_doc_ids": [],
+    "category": "treatment"
+  },
+  {
+    "query_id": "r009",
+    "query_text": "What are sensory processing issues in autism?",
+    "relevant_doc_ids": [],
+    "category": "symptoms"
+  },
+  {
+    "query_id": "r010",
+    "query_text": "What is social communication deficit in autism?",
+    "relevant_doc_ids": [],
+    "category": "symptoms"
+  },
+  {
+    "query_id": "r011",
+    "query_text": "What are restricted and repetitive behaviors?",
+    "relevant_doc_ids": [],
+    "category": "symptoms"
+  },
+  {
+    "query_id": "r012",
+    "query_text": "What is early intervention for autism?",
+    "relevant_doc_ids": [],
+    "category": "treatment"
+  },
+  {
+    "query_id": "r013",
+    "query_text": "What comorbidities are associated with autism?",
+    "relevant_doc_ids": [],
+    "category": "comorbidities"
+  },
+  {
+    "query_id": "r014",
+    "query_text": "What is speech therapy for autism?",
+    "relevant_doc_ids": [],
+    "category": "treatment"
+  },
+  {
+    "query_id": "r015",
+    "query_text": "What is occupational therapy for autism?",
+    "relevant_doc_ids": [],
+    "category": "treatment"
+  },
+  {
+    "query_id": "r016",
+    "query_text": "What is the prevalence of autism?",
+    "relevant_doc_ids": [],
+    "category": "epidemiology"
+  },
+  {
+    "query_id": "r017",
+    "query_text": "What is neurodiversity?",
+    "relevant_doc_ids": [],
+    "category": "concepts"
+  },
+  {
+    "query_id": "r018",
+    "query_text": "What are executive function deficits in autism?",
+    "relevant_doc_ids": [],
+    "category": "symptoms"
+  },
+  {
+    "query_id": "r019",
+    "query_text": "What is stimming in autism?",
+    "relevant_doc_ids": [],
+    "category": "symptoms"
+  },
+  {
+    "query_id": "r020",
+    "query_text": "What is the ADOS assessment?",
+    "relevant_doc_ids": [],
+    "category": "diagnosis"
+  },
+  {
+    "query_id": "r021",
+    "query_text": "What is the M-CHAT screening tool?",
+    "relevant_doc_ids": [],
+    "category": "diagnosis"
+  },
+  {
+    "query_id": "r022",
+    "query_text": "What are gastrointestinal issues in autism?",
+    "relevant_doc_ids": [],
+    "category": "comorbidities"
+  },
+  {
+    "query_id": "r023",
+    "query_text": "What is cognitive behavioral therapy for autism?",
+    "relevant_doc_ids": [],
+    "category": "treatment"
+  },
+  {
+    "query_id": "r024",
+    "query_text": "What is social skills training for autism?",
+    "relevant_doc_ids": [],
+    "category": "treatment"
+  },
+  {
+    "query_id": "r025",
+    "query_text": "What is the relationship between autism and anxiety?",
+    "relevant_doc_ids": [],
+    "category": "comorbidities"
+  },
+  {
+    "query_id": "r026",
+    "query_text": "What are sleep disorders in autism?",
+    "relevant_doc_ids": [],
+    "category": "comorbidities"
+  },
+  {
+    "query_id": "r027",
+    "query_text": "What is masking in autism?",
+    "relevant_doc_ids": [],
+    "category": "concepts"
+  },
+  {
+    "query_id": "r028",
+    "query_text": "What is the autism spectrum?",
+    "relevant_doc_ids": [],
+    "category": "definition"
+  },
+  {
+    "query_id": "r029",
+    "query_text": "What are special interests in autism?",
+    "relevant_doc_ids": [],
+    "category": "symptoms"
+  },
+  {
+    "query_id": "r030",
+    "query_text": "What is hyperfocus in autism?",
+    "relevant_doc_ids": [],
+    "category": "symptoms"
+  }
+]
+

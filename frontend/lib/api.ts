@@ -17,7 +17,8 @@ export interface Source {
 }
 
 export interface QueryMetrics {
-  response_time?: number;
+  response_time?: number; // Server-side processing time
+  total_time?: number; // Client-side total time (includes network latency)
   memory_usage_mb?: number;
   cpu_usage_percent?: number;
   tokens_per_second?: number;

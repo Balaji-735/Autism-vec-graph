@@ -122,3 +122,12 @@ export PRUNED_MODEL_NAME="gemma:2b"
 4. Test benchmarks to see real performance differences
 
 
+
+
+
+
+
+
+
+
+

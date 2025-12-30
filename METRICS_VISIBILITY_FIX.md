@@ -106,3 +106,12 @@ If metrics are still not showing:
 3. Check if psutil is installed: `pip install psutil`
 4. Restart both frontend and backend
 
+
+
+
+
+
+
+
+
+

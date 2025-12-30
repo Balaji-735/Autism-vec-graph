@@ -17,3 +17,12 @@ Write-Host ""
 Write-Host "Starting server on http://localhost:8000..." -ForegroundColor Yellow
 python api_server.py
 
+
+
+
+
+
+
+
+
+

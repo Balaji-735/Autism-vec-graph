@@ -53,3 +53,4 @@ def query_rag(query_text: str, db, model):
 
 if __name__ == "__main__":
     main()
+

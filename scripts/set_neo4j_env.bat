@@ -16,3 +16,12 @@ echo   python scripts/setup_graph_rag.py --check
 echo   python scripts/setup_graph_rag.py --from-pdfs
 echo   python api_server.py
 
+
+
+
+
+
+
+
+
+

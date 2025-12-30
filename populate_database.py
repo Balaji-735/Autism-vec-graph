@@ -20,7 +20,7 @@ def main():
     parser.add_argument("--reset", action="store_true", help="Reset the database.")
     args = parser.parse_args()
     if args.reset:
-        print("Clearing Database")
+        print("✨ Clearing Database")
         clear_database()
 
     # Create (or update) the data store.
@@ -74,14 +74,14 @@ def add_to_chroma(chunks: list[Document]):
             new_chunks.append(chunk)
 
     if len(new_chunks):
-        print(f"Adding new documents: {len(new_chunks)}")
+        print(f"👉 Adding new documents: {len(new_chunks)}")
         batch_size = 1000
         for i in range(0, len(new_chunks), batch_size):
             batch_chunks = new_chunks[i:i+batch_size]
             batch_ids = [chunk.metadata["id"] for chunk in batch_chunks]
             db.add_documents(batch_chunks, ids=batch_ids)
     else:
-        print("No new documents to add")
+        print("✅ No new documents to add")
 
 
 def calculate_chunk_ids(chunks):

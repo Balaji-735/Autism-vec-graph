@@ -60,3 +60,12 @@ export async function runGraphRAGBenchmark(request?: BenchmarkRequest): Promise<
   return response.json();
 }
 
+
+
+
+
+
+
+
+
+

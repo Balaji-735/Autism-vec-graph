@@ -4,6 +4,10 @@ Neo4j client for graph database operations.
 import os
 from typing import Optional, List, Dict, Any
 from neo4j import GraphDatabase, Driver
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
 
 
 class Neo4jClient:

@@ -119,3 +119,12 @@ All models are **free**, **local**, and **pre-trained** - no optimization needed
 - **Ollama is the best choice**: Simple, free, and has the models you need
 
 
+
+
+
+
+
+
+
+
+

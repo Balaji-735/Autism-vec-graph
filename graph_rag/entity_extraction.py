@@ -61,6 +61,20 @@ def extract_entities_from_text(text: str) -> List[str]:
             if re.search(pattern, text_lower):
                 found_entities.add(entity)
     
+    # Handle abbreviations and acronyms (e.g., "ABA", "ASD", "ADHD")
+    # Match uppercase abbreviations that might be in the original text
+    abbreviation_pattern = r'\b[A-Z]{2,}\b'
+    abbreviations = re.findall(abbreviation_pattern, text)
+    for abbr in abbreviations:
+        abbr_lower = abbr.lower()
+        # Check if the abbreviation matches any known entity
+        for category, entities in AUTISM_ENTITIES.items():
+            for entity in entities:
+                # Check if entity is an abbreviation or matches the abbreviation
+                if abbr_lower == entity.lower() or entity.lower().startswith(abbr_lower):
+                    found_entities.add(entity)
+                    break
+    
     # Extract capitalized terms (potential named entities)
     # Look for capitalized words that might be medical terms
     capitalized_terms = re.findall(r'\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b', text)
@@ -109,4 +123,12 @@ def extract_entities_advanced(text: str, use_llm: bool = False) -> Dict[str, Lis
             categorized["other"].append(entity)
     
     return categorized
+
+
+
+
+
+
+
+
 

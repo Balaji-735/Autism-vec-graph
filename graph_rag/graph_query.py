@@ -7,6 +7,11 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_ollama import OllamaLLM
 from langchain_chroma import Chroma
 import chromadb
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
+
 from .neo4j_client import get_neo4j_client
 from .entity_extraction import extract_entities_from_text
 
@@ -66,6 +71,17 @@ def query_rag_graph(
     entities_found = []
     graph_depth = 0
     
+    # Extract entities early (before Neo4j check) to always track them
+    try:
+        entities_found = extract_entities_from_text(query_text)
+        graph_depth = 2 if entities_found else 0
+        if entities_found:
+            print(f"[DEBUG] Extracted entities: {entities_found}")
+    except Exception as e:
+        print(f"⚠️ Error extracting entities: {e}")
+        entities_found = []
+        graph_depth = 0
+    
     # 1. Vector retrieval from ChromaDB
     try:
         if chroma_db:
@@ -113,17 +129,16 @@ def query_rag_graph(
     neo4j_client = get_neo4j_client()
     if neo4j_client:
         try:
-            # Extract entities from query
-            entities = extract_entities_from_text(query_text)
-            entities_found = entities
-            graph_depth = 2 if entities else 0
-            
-            # Query graph for related content
-            if entities:
-                graph_texts = neo4j_client.query_entities(entities, depth=2)
+            # Use entities already extracted above
+            if entities_found:
+                print(f"[DEBUG] Querying graph with entities: {entities_found}")
+                graph_texts = neo4j_client.query_entities(entities_found, depth=2)
+                print(f"[DEBUG] Graph query returned {len(graph_texts)} results")
             else:
                 # Fallback to text search if no entities found
+                print(f"[DEBUG] No entities found, using text search fallback")
                 graph_texts = neo4j_client.query_graph(query_text, limit=2)
+                print(f"[DEBUG] Graph text search returned {len(graph_texts)} results")
             
             # Add graph results to context
             for graph_text in graph_texts:
@@ -138,6 +153,8 @@ def query_rag_graph(
                     })
         except Exception as e:
             print(f"⚠️ Error querying Neo4j: {e}")
+            import traceback
+            traceback.print_exc()
     
     # 3. Combine contexts
     if not context_texts:
@@ -160,7 +177,8 @@ def query_rag_graph(
     
     response_time = time.time() - start_time
     memory_after = process.memory_info().rss / 1024 / 1024
-    cpu_after = process.cpu_percent(interval=0.1)
+    # Use a longer interval for more accurate CPU measurement
+    cpu_after = process.cpu_percent(interval=0.2) if response_time > 0.2 else process.cpu_percent(interval=0.1)
     
     # Calculate metrics
     metrics = None
@@ -169,14 +187,22 @@ def query_rag_graph(
         tokens_per_second = estimated_tokens / response_time if response_time > 0 else 0
         avg_score = total_score / len(sources) if sources else 0
         
+        # Calculate memory delta (can be negative if memory was freed)
+        memory_delta = memory_after - memory_before
+        
+        # Calculate CPU usage (handle case where both are 0)
+        cpu_usage = (cpu_before + cpu_after) / 2
+        if cpu_usage < 0:
+            cpu_usage = 0.0
+        
         metrics = {
             "response_time": response_time,
-            "memory_usage_mb": memory_after - memory_before,
-            "cpu_usage_percent": (cpu_before + cpu_after) / 2,
-            "tokens_per_second": tokens_per_second,
+            "memory_usage_mb": round(memory_delta, 1),  # Round to 1 decimal place
+            "cpu_usage_percent": round(cpu_usage, 1),  # Round to 1 decimal place
+            "tokens_per_second": round(tokens_per_second, 2),
             "sources_count": len(sources),
             "source_diversity": len(unique_docs),
-            "average_relevance_score": avg_score,
+            "average_relevance_score": round(avg_score, 4),
             "answer_length": len(response_text),
             "entities_found": len(entities_found),
             "graph_traversal_depth": graph_depth,
